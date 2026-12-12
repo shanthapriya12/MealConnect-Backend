@@ -3,7 +3,7 @@ import math
 
 from django.utils import timezone
 from rest_framework import generics, permissions
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import ValidationError, PermissionDenied
 
 from food.models import FoodListing
 from .serializers import FoodMatchSerializer
@@ -40,7 +40,7 @@ class FoodMatchingView(generics.ListAPIView):
         user = self.request.user
 
         if user.role != "RECEIVER":
-            raise ValidationError(
+            raise PermissionDenied(
                 "Only receivers can access food matching."
             )
 
