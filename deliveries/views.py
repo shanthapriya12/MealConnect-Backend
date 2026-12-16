@@ -41,6 +41,22 @@ class VolunteerDeliveryListView(generics.ListAPIView):
         )
 
 
+class DonorDeliveryListView(generics.ListAPIView):
+    serializer_class = DeliverySerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        if self.request.user.role != "DONOR":
+            return Delivery.objects.none()
+        return (
+            Delivery.objects.select_related(
+                "volunteer", "food_request__receiver", "food_request__food_listing"
+            )
+            .filter(food_request__food_listing__donor=self.request.user)
+            .order_by("-created_at")
+        )
+
+
 class DeliveryAssignmentView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
