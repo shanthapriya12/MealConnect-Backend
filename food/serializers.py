@@ -51,6 +51,16 @@ class FoodListingSerializer(serializers.ModelSerializer):
     def get_is_expired(self, obj):
         return obj.is_expired()
 
+    def validate_latitude(self, value):
+        if value < -90 or value > 90:
+            raise serializers.ValidationError("Latitude must be between -90 and 90.")
+        return value
+
+    def validate_longitude(self, value):
+        if value < -180 or value > 180:
+            raise serializers.ValidationError("Longitude must be between -180 and 180.")
+        return value
+
     def validate(self, attrs):
         instance = self.instance
 

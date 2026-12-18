@@ -1,6 +1,6 @@
 
 from rest_framework import serializers
-from .models import Delivery
+from .models import Delivery, DeliveryLocation
 
 
 class DeliverySerializer(serializers.ModelSerializer):
@@ -19,6 +19,11 @@ class DeliverySerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    volunteer_phone = serializers.SerializerMethodField()
+    assigned_at = serializers.DateTimeField(source="created_at", read_only=True)
+    request_details = serializers.SerializerMethodField()
+    live_location = serializers.SerializerMethodField()
+
     class Meta:
         model = Delivery
         fields = [
@@ -28,7 +33,11 @@ class DeliverySerializer(serializers.ModelSerializer):
             "receiver_name",
             "volunteer",
             "volunteer_name",
+            "volunteer_phone",
             "status",
+            "assigned_at",
+            "request_details",
+            "live_location",
             "pickup_time",
             "delivered_time",
             "notes",
@@ -45,6 +54,41 @@ class DeliverySerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_volunteer_phone(self, obj):
+        return obj.volunteer.phone or None
+
+    def get_request_details(self, obj):
+        food_request = obj.food_request
+        return {
+            "id": food_request.pk,
+            "requested_servings": food_request.requested_servings,
+            "message": food_request.message,
+            "status": food_request.status,
+            "created_at": food_request.created_at,
+            "pickup_address": food_request.food_listing.pickup_address,
+            "city": food_request.food_listing.city,
+            "state": food_request.food_listing.state,
+            "pincode": food_request.food_listing.pincode,
+            "destination_address": food_request.receiver.address,
+            "destination_city": food_request.receiver.city,
+            "destination_state": food_request.receiver.state,
+        }
+
+    def get_live_location(self, obj):
+        try:
+            location = obj.live_location
+        except DeliveryLocation.DoesNotExist:
+            return None
+
+        if not location.is_sharing:
+            return None
+
+        return {
+            "latitude": location.latitude,
+            "longitude": location.longitude,
+            "updated_at": location.updated_at,
+        }
 
 from .models import DeliveryLocation
 

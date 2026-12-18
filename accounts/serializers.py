@@ -42,7 +42,8 @@ class RegisterSerializer(serializers.ModelSerializer):
                 "password": "Passwords do not match."
             })
 
-        if attrs["role"] not in [
+        role = attrs.get("role", User.Role.RECEIVER)
+        if role not in [
             User.Role.DONOR,
             User.Role.RECEIVER,
             User.Role.VOLUNTEER,
@@ -82,6 +83,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "latitude",
             "longitude",
             "is_verified",
+            "is_staff",
             "created_at",
         ]
 
@@ -89,5 +91,23 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "id",
             "role",
             "is_verified",
+            "is_staff",
             "created_at",
         ]
+
+    def validate_latitude(self, value):
+        if value < -90 or value > 90:
+            raise serializers.ValidationError("Latitude must be between -90 and 90.")
+        return value
+
+    def validate_longitude(self, value):
+        if value < -180 or value > 180:
+            raise serializers.ValidationError("Longitude must be between -180 and 180.")
+        return value
+
+
+class VolunteerDirectorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "username", "first_name", "last_name", "phone", "city"]
+        read_only_fields = fields

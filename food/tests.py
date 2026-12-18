@@ -50,3 +50,160 @@ class FoodAPITests(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(FoodListing.objects.count(), 1)
+
+    def test_donor_cannot_update_or_delete_collected_listing(self):
+        now = timezone.now()
+        listing = FoodListing.objects.create(
+            donor=self.donor,
+            food_name="Collected Meal",
+            description="Already delivered",
+            category="COOKED",
+            quantity=2,
+            quantity_unit="kg",
+            servings=0,
+            prepared_at=now - timedelta(hours=1),
+            expiry_time=now + timedelta(hours=2),
+            pickup_address="Test Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+            status=FoodListing.FoodStatus.COLLECTED,
+        )
+
+        update_response = self.client.patch(
+            f"/api/food/{listing.pk}/",
+            {"food_name": "Changed after collection"},
+            format="json",
+        )
+        delete_response = self.client.delete(f"/api/food/{listing.pk}/")
+
+        self.assertEqual(update_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(delete_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(FoodListing.objects.filter(pk=listing.pk).exists())
+
+    def test_food_listing_rejects_out_of_range_coordinates(self):
+        now = timezone.now()
+        listing = FoodListing.objects.create(
+            donor=self.donor,
+            food_name="Coordinate Validation Meal",
+            description="Coordinate validation",
+            category="COOKED",
+            quantity=2,
+            quantity_unit="kg",
+            servings=4,
+            prepared_at=now - timedelta(hours=1),
+            expiry_time=now + timedelta(hours=2),
+            pickup_address="Test Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+        )
+
+        response = self.client.patch(
+            f"/api/food/{listing.pk}/",
+            {"latitude": "91", "longitude": "181"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_donor_food_history_includes_non_available_own_listings_only(self):
+        now = timezone.now()
+        own_collected = FoodListing.objects.create(
+            donor=self.donor,
+            food_name="Collected Food",
+            description="Already delivered",
+            category="COOKED",
+            quantity=1,
+            quantity_unit="kg",
+            servings=0,
+            prepared_at=now - timedelta(hours=2),
+            expiry_time=now + timedelta(hours=1),
+            pickup_address="Donor Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+            status=FoodListing.FoodStatus.COLLECTED,
+        )
+        own_expired = FoodListing.objects.create(
+            donor=self.donor,
+            food_name="Expired Food",
+            description="Past expiry",
+            category="PACKAGED",
+            quantity=1,
+            quantity_unit="kg",
+            servings=1,
+            prepared_at=now - timedelta(days=2),
+            expiry_time=now - timedelta(days=1),
+            pickup_address="Donor Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+            status=FoodListing.FoodStatus.EXPIRED,
+        )
+        other_donor = User.objects.create_user(
+            username="otherfooddonor",
+            email="otherfooddonor@example.com",
+            password="TestPass123!",
+            role="DONOR",
+        )
+        other_listing = FoodListing.objects.create(
+            donor=other_donor,
+            food_name="Another Donor Food",
+            description="Private listing",
+            category="COOKED",
+            quantity=1,
+            quantity_unit="kg",
+            servings=1,
+            prepared_at=now - timedelta(hours=1),
+            expiry_time=now + timedelta(hours=1),
+            pickup_address="Other Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+        )
+
+        response = self.client.get("/api/food/my-listings/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        listing_ids = {item["id"] for item in response.data["results"]}
+        self.assertEqual(listing_ids, {own_collected.pk, own_expired.pk})
+        self.assertNotIn(other_listing.pk, listing_ids)
+
+    def test_non_donor_cannot_view_donor_food_history(self):
+        receiver = User.objects.create_user(
+            username="historyreceiver",
+            email="historyreceiver@example.com",
+            password="TestPass123!",
+            role="RECEIVER",
+        )
+        self.client.force_authenticate(user=receiver)
+
+        response = self.client.get("/api/food/my-listings/")
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_food_search_filters_api_listings(self):
+        now = timezone.now()
+        FoodListing.objects.create(
+            donor=self.donor,
+            food_name="Searchable Vegetable Meals",
+            description="Freshly prepared food",
+            category="COOKED",
+            quantity=2,
+            quantity_unit="kg",
+            servings=4,
+            prepared_at=now - timedelta(hours=1),
+            expiry_time=now + timedelta(hours=2),
+            pickup_address="Test Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+        )
+        self.client.force_authenticate(user=self.donor)
+
+        response = self.client.get("/api/food/?search=Vegetable")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["food_name"], "Searchable Vegetable Meals")

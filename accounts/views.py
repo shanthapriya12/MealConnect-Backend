@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from .serializers import (
     RegisterSerializer,
     UserProfileSerializer,
+    VolunteerDirectorySerializer,
 )
 
 User = get_user_model()
@@ -39,3 +40,19 @@ class LogoutView(APIView):
         return Response({
             "message": "Logout successful. Please discard your access and refresh tokens."
         })
+
+
+class IsDonor(permissions.BasePermission):
+    def has_permission(self, request, view):
+        return request.user.is_authenticated and request.user.role == User.Role.DONOR
+
+
+class VolunteerDirectoryView(generics.ListAPIView):
+    serializer_class = VolunteerDirectorySerializer
+    permission_classes = [permissions.IsAuthenticated, IsDonor]
+
+    def get_queryset(self):
+        return User.objects.filter(
+            role=User.Role.VOLUNTEER,
+            is_active=True,
+        ).order_by("username")

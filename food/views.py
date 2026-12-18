@@ -1,6 +1,6 @@
 
 from rest_framework import generics, permissions
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from django.utils import timezone
 
 from .models import FoodListing
@@ -19,6 +19,7 @@ class IsDonor(permissions.BasePermission):
 class FoodListCreateView(generics.ListCreateAPIView):
 
     serializer_class = FoodListingSerializer
+    search_fields = ["food_name", "description", "city"]
 
     def get_permissions(self):
         if self.request.method == "POST":
@@ -47,6 +48,18 @@ class FoodListCreateView(generics.ListCreateAPIView):
         serializer.save(donor=self.request.user)
 
 
+class MyFoodListingsView(generics.ListAPIView):
+    serializer_class = FoodListingSerializer
+    permission_classes = [permissions.IsAuthenticated, IsDonor]
+
+    def get_queryset(self):
+        return (
+            FoodListing.objects.select_related("donor")
+            .filter(donor=self.request.user)
+            .order_by("-created_at")
+        )
+
+
 class FoodDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     serializer_class = FoodListingSerializer
@@ -67,6 +80,9 @@ class FoodDetailView(generics.RetrieveUpdateDestroyAPIView):
                 "You can only update your own food listings."
             )
 
+        if serializer.instance.status == FoodListing.FoodStatus.COLLECTED:
+            raise ValidationError("Collected food listings cannot be updated.")
+
         serializer.save()
 
     def perform_destroy(self, instance):
@@ -74,5 +90,8 @@ class FoodDetailView(generics.RetrieveUpdateDestroyAPIView):
             raise PermissionDenied(
                 "You can only delete your own food listings."
             )
+
+        if instance.status == FoodListing.FoodStatus.COLLECTED:
+            raise ValidationError("Collected food listings cannot be deleted.")
 
         instance.delete()

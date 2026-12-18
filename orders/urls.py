@@ -5,6 +5,7 @@ from .views import (
     MyFoodRequestsView,
     DonorFoodRequestsView,
     DonorRequestDecisionView,
+    ReceiverRequestCancellationView,
 )
 
 urlpatterns = [
@@ -15,5 +16,10 @@ urlpatterns = [
         "donor-requests/<int:pk>/decision/",
         DonorRequestDecisionView.as_view(),
         name="donor-request-decision",
+    ),
+    path(
+        "my-requests/<int:pk>/cancel/",
+        ReceiverRequestCancellationView.as_view(),
+        name="food-request-cancel",
     ),
 ]
