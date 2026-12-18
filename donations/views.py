@@ -39,6 +39,14 @@ class MyDonationsView(generics.ListAPIView):
         ).order_by("-created_at")
 
 
+class AdminDonationsView(generics.ListAPIView):
+    serializer_class = DonationSerializer
+    permission_classes = [permissions.IsAdminUser]
+
+    def get_queryset(self):
+        return Donation.objects.select_related("donor").order_by("-created_at")
+
+
 class DonationVerificationView(generics.UpdateAPIView):
     serializer_class = DonationSerializer
     permission_classes = [permissions.IsAdminUser]
@@ -46,14 +54,6 @@ class DonationVerificationView(generics.UpdateAPIView):
     http_method_names = ["patch"]
 
     def partial_update(self, request, *args, **kwargs):
-        donation = self.get_object()
-
-        if donation.status != "PENDING":
-            return Response(
-                {"message": "This donation has already been processed."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
         new_status = request.data.get("status")
 
         if new_status not in ["VERIFIED", "REJECTED"]:
@@ -61,39 +61,33 @@ class DonationVerificationView(generics.UpdateAPIView):
                 {"status": "Choose VERIFIED or REJECTED."}
             )
 
-        donation.status = new_status
-
-        if new_status == "VERIFIED":
-            donation.verified_by = request.user
-            donation.verified_at = timezone.now()
-
-        donation.save()
+        from django.db import transaction
+        with transaction.atomic():
+            donation = Donation.objects.select_for_update().get(pk=self.kwargs["pk"])
+            if donation.status != "PENDING":
+                return Response(
+                    {"message": "This donation has already been processed."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            donation.status = new_status
+            if new_status == "VERIFIED":
+                donation.verified_by = request.user
+                donation.verified_at = timezone.now()
+            donation.save(update_fields=["status", "verified_by", "verified_at"])
 
         return Response(
             self.get_serializer(donation).data,
             status=status.HTTP_200_OK
         )
 
+DEMO_ORGANISATION_QR_PAYLOAD = "MEALCONNECT_DEMO_ORGANISATION_INFO_ONLY_V1"
+
+
 class DonationQRCodeView(generics.GenericAPIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        upi_id = settings.ORGANISATION_UPI_ID
-        upi_name = settings.ORGANISATION_UPI_NAME
-
-        if not upi_id:
-            return Response(
-                {"message": "Organisation UPI ID has not been configured yet."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE
-            )
-
-        upi_link = (
-            f"upi://pay?pa={upi_id}"
-            f"&pn={upi_name}"
-            f"&cu=INR"
-        )
-
-        qr = qrcode.make(upi_link)
+        qr = qrcode.make(DEMO_ORGANISATION_QR_PAYLOAD)
 
         image_buffer = io.BytesIO()
         qr.save(image_buffer, format="PNG")
@@ -108,14 +102,22 @@ class DummyQRScanView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
+        if request.data.get("payload") != DEMO_ORGANISATION_QR_PAYLOAD:
+            return Response({
+                "success": False,
+                "demo": True,
+                "message": "Invalid demo organisation QR code.",
+            }, status=status.HTTP_400_BAD_REQUEST)
+
         return Response({
             "success": True,
             "demo": True,
-            "message": "Demo QR scan completed successfully.",
+            "message": "Demo Scan Successful. No payment was made or verified.",
             "scan_result": {
-                "type": "DEMO",
-                "reference": "MEALCONNECT-DEMO-001",
-                "status": "DEMO_ONLY"
+                "organisation": "MealConnect",
+                "purpose": "Demonstration only",
+                "payment_status": "NOT PAID",
+                "verification_status": "NOT VERIFIED",
             }
         }, status=status.HTTP_200_OK)
 class DonationSummaryView(generics.GenericAPIView):

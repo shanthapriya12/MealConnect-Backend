@@ -1,5 +1,6 @@
 
 from django.db import transaction
+from django.db.utils import IntegrityError
 from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -31,20 +32,41 @@ class FoodRequestCreateView(generics.CreateAPIView):
         if food_listing.donor_id == self.request.user.id:
             raise PermissionDenied("You cannot request your own food listing.")
 
-        with transaction.atomic():
-            listing = FoodListing.objects.select_for_update().get(
-                pk=food_listing.pk
-            )
+        try:
+            with transaction.atomic():
+                listing = FoodListing.objects.select_for_update().get(
+                    pk=food_listing.pk
+                )
 
-            if listing.status != "AVAILABLE" or listing.expiry_time <= timezone.now():
-                raise PermissionDenied("This food is no longer available.")
+                if listing.status != "AVAILABLE" or listing.expiry_time <= timezone.now():
+                    raise PermissionDenied("This food is no longer available.")
 
-            requested_servings = serializer.validated_data["requested_servings"]
+                requested_servings = serializer.validated_data["requested_servings"]
+                if requested_servings > listing.servings:
+                    raise ValidationError({
+                        "requested_servings": "Requested servings exceed available servings."
+                    })
 
-            if requested_servings > listing.servings:
-                raise PermissionDenied("Requested servings exceed available servings.")
+                active_request_exists = FoodRequest.objects.filter(
+                    food_listing=listing,
+                    receiver=self.request.user,
+                    status__in=[
+                        FoodRequest.RequestStatus.PENDING,
+                        FoodRequest.RequestStatus.ACCEPTED,
+                    ],
+                ).exists()
+                if active_request_exists:
+                    raise ValidationError({
+                        "detail": "You already have an active request for this food listing."
+                    })
 
-            serializer.save(receiver=self.request.user)
+                serializer.save(receiver=self.request.user)
+        except IntegrityError as error:
+            # The conditional unique constraint is the final guard when
+            # simultaneous requests pass the application-level check.
+            raise ValidationError({
+                "detail": "You already have an active request for this food listing."
+            }) from error
 
 
 class MyFoodRequestsView(generics.ListAPIView):
@@ -78,7 +100,10 @@ class DonorRequestDecisionView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsDonor]
 
     def post(self, request, pk):
-        decision = request.data.get("decision", "").upper()
+        raw_decision = request.data.get("decision", "")
+        if not isinstance(raw_decision, str):
+            raise ValidationError({"decision": "Choose ACCEPTED or REJECTED."})
+        decision = raw_decision.strip().upper()
 
         if decision not in ["ACCEPTED", "REJECTED"]:
             raise ValidationError({
@@ -87,9 +112,22 @@ class DonorRequestDecisionView(APIView):
 
         with transaction.atomic():
             try:
-                food_request = FoodRequest.objects.select_for_update().get(
+                listing_id = FoodRequest.objects.only("food_listing_id").get(
                     pk=pk,
                     food_listing__donor=request.user
+                ).food_listing_id
+            except FoodRequest.DoesNotExist:
+                return Response(
+                    {"detail": "Request not found."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            listing = FoodListing.objects.select_for_update().get(pk=listing_id)
+            try:
+                food_request = FoodRequest.objects.select_for_update().get(
+                    pk=pk,
+                    food_listing__donor=request.user,
+                    food_listing_id=listing.pk,
                 )
             except FoodRequest.DoesNotExist:
                 return Response(
@@ -101,10 +139,6 @@ class DonorRequestDecisionView(APIView):
                 raise ValidationError({
                     "detail": "This request has already been processed."
                 })
-
-            listing = FoodListing.objects.select_for_update().get(
-                pk=food_request.food_listing_id
-            )
 
             if decision == "ACCEPTED":
                 if listing.status != "AVAILABLE":
@@ -135,5 +169,60 @@ class DonorRequestDecisionView(APIView):
             food_request.save()
 
             food_request.refresh_from_db()
+
+        return Response(FoodRequestSerializer(food_request).data)
+
+
+class ReceiverRequestCancellationView(APIView):
+    permission_classes = [permissions.IsAuthenticated, IsReceiver]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            try:
+                listing_id = FoodRequest.objects.only("food_listing_id").get(
+                    pk=pk,
+                    receiver=request.user,
+                ).food_listing_id
+            except FoodRequest.DoesNotExist:
+                return Response(
+                    {"detail": "Request not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            listing = FoodListing.objects.select_for_update().get(pk=listing_id)
+            try:
+                food_request = FoodRequest.objects.select_for_update().get(
+                    pk=pk,
+                    receiver=request.user,
+                    food_listing_id=listing.pk,
+                )
+            except FoodRequest.DoesNotExist:
+                return Response(
+                    {"detail": "Request not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            if food_request.status not in [
+                FoodRequest.RequestStatus.PENDING,
+                FoodRequest.RequestStatus.ACCEPTED,
+            ]:
+                raise ValidationError({"detail": "This request cannot be cancelled."})
+
+            if food_request.status == FoodRequest.RequestStatus.ACCEPTED:
+                # A volunteer cancellation alone does not release servings.
+                # The receiver may then cancel the request to restore them.
+                delivery = getattr(food_request, "delivery", None)
+                if delivery and delivery.status != "CANCELLED":
+                    raise ValidationError({
+                        "detail": "Cancel the delivery assignment before cancelling this request."
+                    })
+
+                listing.servings += food_request.requested_servings
+                if listing.status == FoodListing.FoodStatus.RESERVED:
+                    listing.status = FoodListing.FoodStatus.AVAILABLE
+                listing.save(update_fields=["servings", "status", "updated_at"])
+
+            food_request.status = FoodRequest.RequestStatus.CANCELLED
+            food_request.save(update_fields=["status", "updated_at"])
 
         return Response(FoodRequestSerializer(food_request).data)

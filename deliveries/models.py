@@ -50,13 +50,13 @@ class DeliveryLocation(models.Model):
     )
 
     latitude = models.DecimalField(
-        max_digits=9,
-        decimal_places=6
+        max_digits=12,
+        decimal_places=8
     )
 
     longitude = models.DecimalField(
-        max_digits=9,
-        decimal_places=6
+        max_digits=12,
+        decimal_places=8
     )
 
     is_sharing = models.BooleanField(default=True)

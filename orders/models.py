@@ -1,5 +1,6 @@
 
 from django.db import models
+from django.db.models import Q
 from django.conf import settings
 
 
@@ -37,6 +38,15 @@ class FoodRequest(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["food_listing", "receiver"],
+                condition=Q(status__in=["PENDING", "ACCEPTED"]),
+                name="unique_active_food_request_per_receiver_listing",
+            ),
+        ]
 
     def __str__(self):
         return f"Request #{self.id} - {self.receiver.username} - {self.status}"
