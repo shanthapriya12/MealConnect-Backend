@@ -8,7 +8,7 @@ from .serializers import FoodListingSerializer
 
 
 class IsDonor(permissions.BasePermission):
-
+    message = "A DONOR account is required to publish or manage food listings."
     def has_permission(self, request, view):
         return (
             request.user.is_authenticated
