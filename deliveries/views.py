@@ -23,6 +23,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from .models import Delivery, DeliveryLocation
 from .serializers import DeliveryLocationSerializer
+from accounts.permissions import IsMealConnectAdmin
 
 
 DELIVERY_CONFIRMATION_SALT = "deliveries.receiver-confirmation"
@@ -41,7 +42,7 @@ class IsVolunteer(permissions.BasePermission):
     def has_permission(self, request, view):
         return (
             request.user.is_authenticated
-            and request.user.role == "VOLUNTEER"
+            and (request.user.role == "VOLUNTEER" or IsMealConnectAdmin().has_permission(request, view))
         )
 
 
@@ -49,7 +50,7 @@ class HasDeliveryRole(permissions.BasePermission):
     def has_permission(self, request, view):
         return (
             request.user.is_authenticated
-            and request.user.role in ["RECEIVER", "DONOR", "VOLUNTEER"]
+            and (request.user.role in ["RECEIVER", "DONOR", "VOLUNTEER"] or IsMealConnectAdmin().has_permission(request, view))
         )
 
 
@@ -61,6 +62,8 @@ def deliveries_for_user(user):
         "food_request__food_listing",
         "live_location",
     )
+    if user.is_authenticated and user.role == "ADMIN" and (user.is_staff or user.is_superuser):
+        return queryset
     if user.role == "RECEIVER":
         return queryset.filter(food_request__receiver=user)
     if user.role == "DONOR":
@@ -90,7 +93,8 @@ class DeliveryAssignmentView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        if request.user.role != "DONOR":
+        is_admin = IsMealConnectAdmin().has_permission(request, self)
+        if request.user.role != "DONOR" and not is_admin:
             raise PermissionDenied("Only donors can assign deliveries.")
 
         food_request_id = request.data.get("food_request")
@@ -103,10 +107,10 @@ class DeliveryAssignmentView(APIView):
 
         with transaction.atomic():
             try:
-                listing_id = FoodRequest.objects.only("food_listing_id").get(
-                    pk=food_request_id,
-                    food_listing__donor=request.user,
-                ).food_listing_id
+                lookup = {"pk": food_request_id}
+                if not is_admin:
+                    lookup["food_listing__donor"] = request.user
+                listing_id = FoodRequest.objects.only("food_listing_id").get(**lookup).food_listing_id
             except FoodRequest.DoesNotExist:
                 raise ValidationError({"food_request": "Accepted request not found."})
 
@@ -117,7 +121,6 @@ class DeliveryAssignmentView(APIView):
                     "food_listing"
                 ).get(
                     pk=food_request_id,
-                    food_listing__donor=request.user,
                     food_listing_id=listing_id,
                     status=FoodRequest.RequestStatus.ACCEPTED
                 )
@@ -186,10 +189,10 @@ class DeliveryStatusUpdateView(APIView):
 
         with transaction.atomic():
             try:
-                delivery = Delivery.objects.select_for_update().get(
-                    pk=pk,
-                    volunteer=request.user
-                )
+                lookup = {"pk": pk}
+                if not IsMealConnectAdmin().has_permission(request, self):
+                    lookup["volunteer"] = request.user
+                delivery = Delivery.objects.select_for_update().get(**lookup)
             except Delivery.DoesNotExist:
                 return Response(
                     {"detail": "Delivery not found."},

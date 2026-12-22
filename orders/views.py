@@ -10,16 +10,17 @@ from rest_framework.views import APIView
 from food.models import FoodListing
 from .models import FoodRequest
 from .serializers import FoodRequestSerializer
+from accounts.permissions import IsMealConnectAdmin
 
 
 class IsReceiver(permissions.BasePermission):
     def has_permission(self, request, view):
-        return request.user.is_authenticated and request.user.role == "RECEIVER"
+        return request.user.is_authenticated and (request.user.role == "RECEIVER" or IsMealConnectAdmin().has_permission(request, view))
 
 
 class IsDonor(permissions.BasePermission):
     def has_permission(self, request, view):
-        return request.user.is_authenticated and request.user.role == "DONOR"
+        return request.user.is_authenticated and (request.user.role == "DONOR" or IsMealConnectAdmin().has_permission(request, view))
 
 
 class FoodRequestCreateView(generics.CreateAPIView):
@@ -27,6 +28,8 @@ class FoodRequestCreateView(generics.CreateAPIView):
     permission_classes = [permissions.IsAuthenticated, IsReceiver]
 
     def perform_create(self, serializer):
+        if IsMealConnectAdmin().has_permission(self.request, self):
+            raise PermissionDenied("Administrators manage requests through the admin request tools.")
         food_listing = serializer.validated_data["food_listing"]
 
         if food_listing.donor_id == self.request.user.id:
@@ -74,6 +77,8 @@ class MyFoodRequestsView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated, IsReceiver]
 
     def get_queryset(self):
+        if IsMealConnectAdmin().has_permission(self.request, self):
+            return FoodRequest.objects.select_related("receiver", "food_listing").all().order_by("-created_at")
         return (
             FoodRequest.objects
             .select_related("receiver", "food_listing")
@@ -87,6 +92,8 @@ class DonorFoodRequestsView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated, IsDonor]
 
     def get_queryset(self):
+        if IsMealConnectAdmin().has_permission(self.request, self):
+            return FoodRequest.objects.select_related("receiver", "food_listing").all().order_by("-created_at")
         return (
             FoodRequest.objects
             .select_related("receiver", "food_listing")
@@ -112,10 +119,10 @@ class DonorRequestDecisionView(APIView):
 
         with transaction.atomic():
             try:
-                listing_id = FoodRequest.objects.only("food_listing_id").get(
-                    pk=pk,
-                    food_listing__donor=request.user
-                ).food_listing_id
+                lookup = {"pk": pk}
+                if not IsMealConnectAdmin().has_permission(request, self):
+                    lookup["food_listing__donor"] = request.user
+                listing_id = FoodRequest.objects.only("food_listing_id").get(**lookup).food_listing_id
             except FoodRequest.DoesNotExist:
                 return Response(
                     {"detail": "Request not found."},
@@ -124,11 +131,10 @@ class DonorRequestDecisionView(APIView):
 
             listing = FoodListing.objects.select_for_update().get(pk=listing_id)
             try:
-                food_request = FoodRequest.objects.select_for_update().get(
-                    pk=pk,
-                    food_listing__donor=request.user,
-                    food_listing_id=listing.pk,
-                )
+                lookup = {"pk": pk, "food_listing_id": listing.pk}
+                if not IsMealConnectAdmin().has_permission(request, self):
+                    lookup["food_listing__donor"] = request.user
+                food_request = FoodRequest.objects.select_for_update().get(**lookup)
             except FoodRequest.DoesNotExist:
                 return Response(
                     {"detail": "Request not found."},
@@ -177,6 +183,8 @@ class ReceiverRequestCancellationView(APIView):
     permission_classes = [permissions.IsAuthenticated, IsReceiver]
 
     def post(self, request, pk):
+        if IsMealConnectAdmin().has_permission(request, self):
+            raise PermissionDenied("Administrators cannot cancel a request as its receiver.")
         with transaction.atomic():
             try:
                 listing_id = FoodRequest.objects.only("food_listing_id").get(

@@ -9,9 +9,11 @@ class User(AbstractUser):
     REQUIRED_FIELDS = ["username"]
 
     class Role(models.TextChoices):
-        DONOR = "DONOR", "Donor"
-        RECEIVER = "RECEIVER", "Receiver"
-        VOLUNTEER = "VOLUNTEER", "Volunteer"
+
+      ADMIN = "ADMIN", "Admin"
+      DONOR = "DONOR", "Donor"
+      RECEIVER = "RECEIVER", "Receiver"
+      VOLUNTEER = "VOLUNTEER", "Volunteer"
 
     email = models.EmailField(unique=True)
 
