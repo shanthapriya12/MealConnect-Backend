@@ -84,6 +84,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "longitude",
             "is_verified",
             "is_staff",
+            "is_active",
             "created_at",
         ]
 
@@ -92,6 +93,7 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "role",
             "is_verified",
             "is_staff",
+            "is_active",
             "created_at",
         ]
 

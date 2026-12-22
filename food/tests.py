@@ -51,6 +51,28 @@ class FoodAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(FoodListing.objects.count(), 1)
 
+    def test_receiver_cannot_create_food_listing(self):
+        receiver = User.objects.create_user(
+            username="foodcreatereceiver",
+            email="foodcreatereceiver@example.com",
+            password="TestPass123!",
+            role="RECEIVER",
+        )
+        self.client.force_authenticate(user=receiver)
+
+        response = self.client.post(
+            "/api/food/",
+            {"food_name": "Unauthorized listing"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            response.data["detail"],
+            "A DONOR account is required to publish or manage food listings.",
+        )
+        self.assertEqual(FoodListing.objects.count(), 0)
+
     def test_donor_cannot_update_or_delete_collected_listing(self):
         now = timezone.now()
         listing = FoodListing.objects.create(

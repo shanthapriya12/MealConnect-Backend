@@ -11,13 +11,18 @@ from django.http import HttpResponse
 from .models import Donation
 from .serializers import DonationSerializer
 from rest_framework.views import APIView
+from accounts.permissions import IsMealConnectAdmin
 
 
 class IsDonor(permissions.BasePermission):
+    message = "A DONOR account is required."
+
     def has_permission(self, request, view):
         return (
             request.user.is_authenticated
-            and request.user.role == "DONOR"
+            and (
+                request.user.role == "DONOR"
+            )
         )
 
 
@@ -41,7 +46,7 @@ class MyDonationsView(generics.ListAPIView):
 
 class AdminDonationsView(generics.ListAPIView):
     serializer_class = DonationSerializer
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes = [IsMealConnectAdmin]
 
     def get_queryset(self):
         return Donation.objects.select_related("donor").order_by("-created_at")
@@ -49,7 +54,7 @@ class AdminDonationsView(generics.ListAPIView):
 
 class DonationVerificationView(generics.UpdateAPIView):
     serializer_class = DonationSerializer
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes = [IsMealConnectAdmin]
     queryset = Donation.objects.all()
     http_method_names = ["patch"]
 

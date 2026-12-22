@@ -8,6 +8,8 @@ from .views import (
     ProfileView,
     LogoutView,
     VolunteerDirectoryView,
+    AdminUserListView,
+    AdminUserRoleUpdateView,
 )
 
 urlpatterns = [
@@ -22,4 +24,6 @@ urlpatterns = [
     path("logout/", LogoutView.as_view(), name="logout"),
 
     path("volunteers/", VolunteerDirectoryView.as_view(), name="volunteer-directory"),
+    path("admin/users/", AdminUserListView.as_view(), name="admin-users"),
+    path("admin/users/<int:pk>/role/", AdminUserRoleUpdateView.as_view(), name="admin-user-role"),
 ]

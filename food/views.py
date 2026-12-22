@@ -5,15 +5,24 @@ from django.utils import timezone
 
 from .models import FoodListing
 from .serializers import FoodListingSerializer
+from accounts.permissions import IsMealConnectAdmin
 
 
 class IsDonor(permissions.BasePermission):
     message = "A DONOR account is required to publish or manage food listings."
+
     def has_permission(self, request, view):
         return (
             request.user.is_authenticated
-            and request.user.role == "DONOR"
+            and (request.user.role == "DONOR" or IsMealConnectAdmin().has_permission(request, view))
         )
+
+
+class IsActualDonor(permissions.BasePermission):
+    message = "A DONOR account is required to publish food listings."
+
+    def has_permission(self, request, view):
+        return request.user.is_authenticated and request.user.role == "DONOR"
 
 
 class FoodListCreateView(generics.ListCreateAPIView):
@@ -23,7 +32,7 @@ class FoodListCreateView(generics.ListCreateAPIView):
 
     def get_permissions(self):
         if self.request.method == "POST":
-            return [permissions.IsAuthenticated(), IsDonor()]
+            return [permissions.IsAuthenticated(), IsActualDonor()]
         return [permissions.IsAuthenticated()]
 
     def get_queryset(self):
@@ -31,6 +40,8 @@ class FoodListCreateView(generics.ListCreateAPIView):
             status=FoodListing.FoodStatus.AVAILABLE,
             expiry_time__gt=timezone.now()
         )
+        if IsMealConnectAdmin().has_permission(self.request, self):
+            queryset = FoodListing.objects.select_related("donor").all()
 
         city = self.request.query_params.get("city")
 
@@ -53,6 +64,8 @@ class MyFoodListingsView(generics.ListAPIView):
     permission_classes = [permissions.IsAuthenticated, IsDonor]
 
     def get_queryset(self):
+        if IsMealConnectAdmin().has_permission(self.request, self):
+            return FoodListing.objects.select_related("donor").all().order_by("-created_at")
         return (
             FoodListing.objects.select_related("donor")
             .filter(donor=self.request.user)
@@ -65,6 +78,8 @@ class FoodDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = FoodListingSerializer
 
     def get_queryset(self):
+        if IsMealConnectAdmin().has_permission(self.request, self):
+            return FoodListing.objects.select_related("donor").all()
         return FoodListing.objects.select_related("donor").filter(
             expiry_time__gt=timezone.now()
         )
@@ -75,7 +90,8 @@ class FoodDetailView(generics.RetrieveUpdateDestroyAPIView):
         return [permissions.IsAuthenticated()]
 
     def perform_update(self, serializer):
-        if serializer.instance.donor != self.request.user:
+        is_admin = IsMealConnectAdmin().has_permission(self.request, self)
+        if serializer.instance.donor != self.request.user and not is_admin:
             raise PermissionDenied(
                 "You can only update your own food listings."
             )
@@ -86,7 +102,8 @@ class FoodDetailView(generics.RetrieveUpdateDestroyAPIView):
         serializer.save()
 
     def perform_destroy(self, instance):
-        if instance.donor != self.request.user:
+        is_admin = IsMealConnectAdmin().has_permission(self.request, self)
+        if instance.donor != self.request.user and not is_admin:
             raise PermissionDenied(
                 "You can only delete your own food listings."
             )
