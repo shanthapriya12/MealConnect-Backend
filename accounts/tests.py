@@ -86,6 +86,30 @@ class AccountAPITests(APITestCase):
         user.refresh_from_db()
         self.assertEqual(user.role, User.Role.RECEIVER)
 
+    def test_donor_can_update_and_retrieve_profile_phone(self):
+        from accounts.models import User
+        donor = User.objects.create_user(
+            username="phoneprofiledonor",
+            email="phoneprofiledonor@example.com",
+            password="TestPass123!",
+            role=User.Role.DONOR,
+        )
+        self.client.force_authenticate(user=donor)
+
+        update_response = self.client.patch(
+            "/api/accounts/profile/",
+            {"phone": "+1-555-0102"},
+            format="json",
+        )
+        retrieve_response = self.client.get("/api/accounts/profile/")
+
+        self.assertEqual(update_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(update_response.data["phone"], "+1-555-0102")
+        self.assertEqual(retrieve_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(retrieve_response.data["phone"], "+1-555-0102")
+        donor.refresh_from_db()
+        self.assertEqual(donor.phone, "+1-555-0102")
+
     def test_profile_rejects_out_of_range_coordinates(self):
         from accounts.models import User
         user = User.objects.create_user(

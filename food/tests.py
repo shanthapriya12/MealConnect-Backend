@@ -69,7 +69,7 @@ class FoodAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(
             response.data["detail"],
-            "A DONOR account is required to publish or manage food listings.",
+            "A DONOR account is required to publish food listings.",
         )
         self.assertEqual(FoodListing.objects.count(), 0)
 
@@ -225,29 +225,61 @@ class FoodAPITests(APITestCase):
         self.client.force_authenticate(user=self.donor)
 
         response = self.client.get("/api/food/?search=Vegetable")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["food_name"], "Searchable Vegetable Meals")
 
-      def test_receiver_cannot_create_food_listing(self):
+    def test_listing_api_returns_phone_for_actual_donor_and_detail(self):
+        self.donor.phone = "+1-555-0100"
+        self.donor.save(update_fields=["phone"])
+        now = timezone.now()
+        listing = FoodListing.objects.create(
+            donor=self.donor,
+            food_name="Contactable meal",
+            description="Fresh meal",
+            category="COOKED",
+            quantity=2,
+            servings=4,
+            prepared_at=now - timedelta(hours=1),
+            expiry_time=now + timedelta(hours=2),
+            pickup_address="Test Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+        )
         receiver = User.objects.create_user(
-            username="foodcreatereceiver",
-            email="foodcreatereceiver@example.com",
+            username="phone_receiver",
+            email="phone_receiver@example.com",
             password="TestPass123!",
             role="RECEIVER",
         )
         self.client.force_authenticate(user=receiver)
 
-        response = self.client.post(
-            "/api/food/",
-            {"food_name": "Unauthorized listing"},
-            format="json",
-        )
+        list_response = self.client.get("/api/food/")
+        detail_response = self.client.get(f"/api/food/{listing.pk}/")
 
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertEqual(
-            response.data["detail"],
-            "A DONOR account is required to publish or manage food listings.",
-        )
-        self.assertEqual(FoodListing.objects.count(), 0)
+        self.assertEqual(list_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list_response.data["results"][0]["donor_phone"], "+1-555-0100")
+        self.assertEqual(detail_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(detail_response.data["donor_phone"], "+1-555-0100")
+        self.assertNotIn("password", detail_response.data)
 
+    def test_listing_api_returns_blank_phone_when_donor_has_none(self):
+        now = timezone.now()
+        listing = FoodListing.objects.create(
+            donor=self.donor,
+            food_name="No phone meal",
+            description="Fresh meal",
+            category="COOKED",
+            quantity=2,
+            servings=4,
+            prepared_at=now - timedelta(hours=1),
+            expiry_time=now + timedelta(hours=2),
+            pickup_address="Test Address",
+            city="Erode",
+            state="Tamil Nadu",
+            pincode="638001",
+        )
+        response = self.client.get(f"/api/food/{listing.pk}/")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["count"], 1)
-        self.assertEqual(response.data["results"][0]["food_name"], "Searchable Vegetable Meals")
+        self.assertEqual(response.data["donor_phone"], "")

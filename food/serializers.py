@@ -9,6 +9,12 @@ class FoodListingSerializer(serializers.ModelSerializer):
         source="donor.username",
         read_only=True
     )
+    donor_phone = serializers.CharField(
+        source="donor.phone",
+        read_only=True,
+        allow_null=True,
+        allow_blank=True,
+    )
 
     is_expired = serializers.SerializerMethodField()
 
@@ -18,6 +24,7 @@ class FoodListingSerializer(serializers.ModelSerializer):
             "id",
             "donor",
             "donor_name",
+            "donor_phone",
             "food_name",
             "description",
             "category",
